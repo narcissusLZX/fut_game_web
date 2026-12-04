@@ -1,0 +1,22 @@
+{
+  "name": "fc27-league-hub",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -k -n api,web \"node server.mjs\" \"vite --host 127.0.0.1\"",
+    "server": "node server.mjs",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "lucide-react": "^0.468.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1",
+    "vite": "^8.4.1"
+  }
+}
