@@ -18,7 +18,7 @@ const API = async (url, options = {}) => {
   return data;
 };
 
-const initials = name => [...(name ?? '')].slice(0, 2).join('').toUpperCase() || 'FC';
+const initials = name => [...(name ?? '')].slice(0, 3).join('').toUpperCase() || 'FC';
 const completed = fixture => fixture.homeScore !== null && fixture.homeScore !== undefined;
 const sortFixtures = fixtures => [...fixtures].sort((a, b) => a.round - b.round || a.id - b.id);
 const orderLabel = (index) => String(index).padStart(2, '0');
