@@ -8,15 +8,20 @@
     "server": "node server.mjs",
     "build": "vite build",
     "preview": "vite preview --host 0.0.0.0",
-    "test": "node --test"
+    "test": "node --test",
+    "start": "node server.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.468.0",
+    "pg": "^8.23.1",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "vite": "^8.4.1"
   },
   "devDependencies": {
-    "concurrently": "^9.2.1",
-    "vite": "^8.4.1"
+    "concurrently": "^9.2.1"
+  },
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
   }
 }

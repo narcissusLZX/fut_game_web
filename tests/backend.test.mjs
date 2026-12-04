@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { randomBytes } from 'node:crypto';
+import pg from 'pg';
 import { generateSchedule } from '../lib/schedule.mjs';
 import { startServer } from '../server.mjs';
 
@@ -29,35 +30,17 @@ test('随机双循环：每组主客各一场、奇数队每轮轮空', () => {
   }
 });
 
-test('旧数据库升级后未审核的普通账号必须重新等待审批', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'fc27-migration-'));
-  const dbPath = join(dir, 'league.sqlite');
-  const legacy = new DatabaseSync(dbPath);
-  legacy.exec(`CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT NOT NULL COLLATE NOCASE UNIQUE,
-    display_name TEXT NOT NULL, password_hash TEXT NOT NULL, role TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1);
-    CREATE TABLE sessions (token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires_at INTEGER NOT NULL);
-    INSERT INTO users (username,display_name,password_hash,role) VALUES ('lzx','lzx','legacy','admin');
-    INSERT INTO users (username,display_name,password_hash,role) VALUES ('oldplayer','老玩家','legacy','user');
-    INSERT INTO sessions (token_hash,user_id,expires_at) VALUES ('legacy-session',2,9999999999);`);
-  legacy.close();
-  let app;
-  try {
-    app = await startServer({ host: '127.0.0.1', port: 0, dbPath });
-    const users = app.db.prepare('SELECT username,active,approval_status AS approvalStatus FROM users ORDER BY id').all();
-    assert.equal(users[0].approvalStatus, 'approved');
-    assert.equal(users[0].active, 1);
-    assert.equal(users[1].approvalStatus, 'pending');
-    assert.equal(users[1].active, 0);
-    assert.equal(app.db.prepare('SELECT count(*) AS total FROM sessions').get().total, 0);
-  } finally {
-    if (app) await app.close();
-    rmSync(dir, { recursive: true, force: true });
-  }
+test('缺少 DATABASE_URL 时直接报错，不尝试 SQLite', async () => {
+  await assert.rejects(startServer({ databaseUrl: '', port: 0 }), /DATABASE_URL/);
 });
 
-test('认证、权限、报名、统计、停赛和持久化', async () => {
+test('认证、权限、报名、统计、停赛和持久化（PostgreSQL 集成）', { skip: !process.env.TEST_DATABASE_URL && '设置 TEST_DATABASE_URL 后运行' }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'fc27-test-'));
-  const dbPath = join(dir, 'league.sqlite');
+  const schema = `fc27_test_${randomBytes(10).toString('hex')}`;
+  const dbAdmin = new pg.Pool({ connectionString: process.env.TEST_DATABASE_URL });
+  const testUrl = new URL(process.env.TEST_DATABASE_URL);
+  testUrl.searchParams.set('options', `-c search_path=${schema}`);
+  const databaseUrl = testUrl.toString();
   const staticDir = join(dir, 'dist');
   mkdirSync(staticDir);
   writeFileSync(join(staticDir, 'index.html'), '<h1>FC27 league</h1>');
@@ -77,7 +60,8 @@ test('认证、权限、报名、统计、停赛和持久化', async () => {
     return value;
   }
   try {
-    app = await startServer({ host: '127.0.0.1', port: 0, dbPath, staticDir });
+    await dbAdmin.query(`CREATE SCHEMA "${schema}"`);
+    app = await startServer({ host: '127.0.0.1', port: 0, databaseUrl, staticDir });
     const staticResponse = await fetch(`http://127.0.0.1:${app.address.port}/`);
     assert.equal(staticResponse.status, 200);
     assert.match(await staticResponse.text(), /FC27 league/);
@@ -90,6 +74,12 @@ test('认证、权限、报名、统计、停赛和持久化', async () => {
     await request('POST', '/api/auth/login', { username: 'lzx', password: 'AdminInitialPass!123' }, 'admin');
     const adminUser = (await request('GET', '/api/auth/me', undefined, 'admin')).user;
     assert.equal(adminUser.role, 'admin');
+    await app.db.query("UPDATE users SET approval_status='pending' WHERE id=$1", [adminUser.id]);
+    assert.equal((await request('GET', '/api/auth/me', undefined, 'admin')).user, null);
+    await request('GET', '/api/seasons', undefined, 'admin', 401);
+    await request('POST', '/api/auth/login', { username: 'lzx', password: 'AdminInitialPass!123' }, 'admin', 403);
+    await app.db.query("UPDATE users SET approval_status='approved' WHERE id=$1", [adminUser.id]);
+    assert.equal((await request('GET', '/api/auth/me', undefined, 'admin')).user.id, adminUser.id);
     await request('GET', '/api/seasons', undefined, null, 401);
     await request('GET', '/api/seasons/1', undefined, null, 401);
     for (const [username, displayName, password] of [['alice', 'Alice', 'passwordA1'], ['bob', 'Bob', 'passwordB1'], ['charlie', 'C', 'passwordC1']]) {
@@ -105,6 +95,10 @@ test('认证、权限、报名、统计、停赛和持久化', async () => {
     const charlie = pendingUsers.find((u) => u.username === 'charlie');
     assert.equal(alice.approvalStatus, 'pending');
     assert.equal(alice.active, false);
+    // Regression: a legacy/misconfigured active flag must not bypass pending approval.
+    await app.db.query('UPDATE users SET active=true WHERE id=$1', [alice.id]);
+    await request('POST', '/api/auth/login', { username: 'alice', password: 'passwordA1' }, 'alice', 403);
+    await app.db.query('UPDATE users SET active=false WHERE id=$1', [alice.id]);
     await request('PUT', `/api/users/${alice.id}/approval`, { decision: 'approved' }, 'alice', 401);
     await request('PUT', `/api/users/${alice.id}/status`, { active: true }, 'admin', 409);
     await request('POST', '/api/seasons', { name: 'Pending cannot play', userIds: [adminUser.id, alice.id] }, 'admin', 400);
@@ -134,7 +128,11 @@ test('认证、权限、报名、统计、停赛和持久化', async () => {
     assert.equal(detail.participants.length, 2);
     assert.equal(a.teamName, 'A2');
     assert.notEqual(a.players[0].id, b.players[0].id);
-    await request('POST', `/api/seasons/${season.id}/schedule`, {}, 'admin');
+    const scheduleUrl = `http://127.0.0.1:${app.address.port}/api/seasons/${season.id}/schedule`;
+    const concurrentSchedules = await Promise.all([1, 2].map(() => fetch(scheduleUrl, {
+      method: 'POST', headers: { cookie: cookies.get('admin') },
+    })));
+    assert.deepEqual(concurrentSchedules.map((response) => response.status).sort(), [200, 409]);
     detail = await request('GET', `/api/seasons/${season.id}`);
     assert.equal(detail.fixtures.length, 2);
     assert.equal(detail.fixtures[0].round, 1);
@@ -156,6 +154,14 @@ test('认证、权限、报名、统计、停赛和持久化', async () => {
     assert.equal(detail.suspensions.find((s) => s.playerId === home.players[0].id).remaining, 1);
     assert.equal(detail.standings[0].points, 3);
     assert.equal(detail.leaders.cards[0].reds, 1);
+    // A rejected replacement must leave the previous score and events intact.
+    await request('PUT', `/api/fixtures/${first.id}/result`, {
+      homeScore: 0, awayScore: 0, goals: [], cards: [{ team: 'away', playerId: home.players[0].id, type: 'yellow' }],
+    }, 'admin', 400);
+    const unchanged = await request('GET', `/api/seasons/${season.id}`);
+    assert.equal(unchanged.fixtures[0].homeScore, 1);
+    assert.equal(unchanged.fixtures[0].goals.length, 1);
+    assert.equal(unchanged.fixtures[0].cards.length, 1);
     const secondTeam = second.homeEntryId === home.entryId ? 'home' : 'away';
     const otherTeam = secondTeam === 'home' ? 'away' : 'home';
     await request('PUT', `/api/fixtures/${second.id}/result`, { homeScore: 0, awayScore: 0, goals: [], cards: [{ team: secondTeam, playerId: home.players[0].id, type: 'yellow' }] }, 'admin', 409);
@@ -248,15 +254,20 @@ test('认证、权限、报名、统计、停赛和持久化', async () => {
     await request('POST', '/api/auth/logout', undefined, 'alice');
     assert.equal((await request('GET', '/api/auth/me', undefined, 'alice')).user, null);
     await app.close();
-    app = await startServer({ host: '127.0.0.1', port: 0, dbPath });
+    app = await startServer({ host: '127.0.0.1', port: 0, databaseUrl, staticDir });
     assert.equal((await request('GET', '/api/seasons')).seasons.length, 5);
     assert.equal((await request('GET', `/api/seasons/${adminSeason.id}`)).standings[0].entryId, adminEntry.entryId);
     await request('POST', '/api/auth/login', { username: 'lzx', password: 'AdminInitialPass!123' }, 'admin');
     assert.equal((await request('GET', `/api/seasons/${season.id}`)).fixtures.length, 2);
   } finally {
-    if (app) await app.close();
-    if (oldPassword === undefined) delete process.env.ADMIN_INITIAL_PASSWORD;
-    else process.env.ADMIN_INITIAL_PASSWORD = oldPassword;
-    rmSync(dir, { recursive: true, force: true });
+    try {
+      if (app) await app.close();
+      await dbAdmin.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+    } finally {
+      await dbAdmin.end();
+      if (oldPassword === undefined) delete process.env.ADMIN_INITIAL_PASSWORD;
+      else process.env.ADMIN_INITIAL_PASSWORD = oldPassword;
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 });
