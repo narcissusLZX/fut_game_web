@@ -4,10 +4,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "concurrently -k -n api,web \"node server.mjs\" \"vite --host 127.0.0.1\"",
+    "dev": "concurrently -k -n api,web \"node server.mjs\" \"vite --host 0.0.0.0\"",
     "server": "node server.mjs",
     "build": "vite build",
-    "preview": "vite preview --host 127.0.0.1",
+    "preview": "vite preview --host 0.0.0.0",
     "test": "node --test"
   },
   "dependencies": {

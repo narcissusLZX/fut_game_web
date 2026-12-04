@@ -480,7 +480,7 @@ function serveStatic(req, res, url, staticDir) {
 }
 
 /** Start the HTTP server; callers can close both server and db after tests. */
-export async function startServer({ host = process.env.HOST ?? '127.0.0.1', port = Number(process.env.PORT ?? 3001), dbPath = process.env.DB_PATH ?? join(ROOT, 'data', 'league.sqlite'), staticDir = join(ROOT, 'dist') } = {}) {
+export async function startServer({ host = process.env.HOST ?? '0.0.0.0', port = Number(process.env.PORT ?? 10000), dbPath = process.env.DB_PATH ?? join(ROOT, 'data', 'league.sqlite'), staticDir = join(ROOT, 'dist') } = {}) {
   if (!Number.isSafeInteger(port) || port < 0 || port > 65535) throw new Error('PORT must be an integer between 0 and 65535');
   const location = resolve(dbPath);
   mkdirSync(dirname(location), { recursive: true });

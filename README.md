@@ -20,7 +20,7 @@ npm run build
 npm run server
 ```
 
-默认生产地址 `http://127.0.0.1:3001`。可用 `HOST`、`PORT` 和 `DB_PATH` 环境变量调整监听地址、端口与数据库路径。数据库默认在 `data/league.sqlite`，注意备份 `data/`。如果要从其他设备访问，请显式设置 `HOST=0.0.0.0` 并在可信网络或 HTTPS 反向代理之后运行。
+API 默认监听 `0.0.0.0`，优先使用环境变量 `PORT`（Render 会自动注入），未设置时使用 `10000`；本机可通过 `http://127.0.0.1:10000` 访问生产构建。开发时 Vite 的 `/api` 代理同样跟随 `PORT`。可用 `HOST` 覆盖监听地址、`DB_PATH` 调整数据库路径。数据库默认在 `data/league.sqlite`，注意备份 `data/`；对公网开放时建议使用 HTTPS 反向代理。
 
 ## 使用流程
 
